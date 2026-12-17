@@ -147,7 +147,6 @@ The project was originally started in December 2002 by Arthur van Hoff at Strang
 						<compress />
 						<forced>true</forced>
 						<index>true</index>
-						<manifestFile>${project.build.outputDirectory}/META-INF/MANIFEST.MF</manifestFile>
 						<manifest>
 							<mainClass>javax.jmdns.impl.JmDNSImpl</mainClass>
 							<addDefaultImplementationEntries>true</addDefaultImplementationEntries>
