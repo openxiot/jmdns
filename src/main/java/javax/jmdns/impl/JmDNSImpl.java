@@ -1092,7 +1092,12 @@ public class JmDNSImpl extends JmDNS implements DNSStatefulObject, DNSTaskStarte
         }
         info.setDns(this);
 
-        this.registerServiceType(info.getTypeWithSubtype());
+        // Register base type plus each `_<label>._sub.<type>` so controllers can
+        // browse by any subtype of this single service instance.
+        this.registerServiceType(info.getType());
+        for (final String label : info.getSubtypes()) {
+            this.registerServiceType('_' + label + "._sub." + info.getType());
+        }
 
         // bind the service to this address
         info.recoverState();
@@ -2157,11 +2162,22 @@ public class JmDNSImpl extends JmDNS implements DNSStatefulObject, DNSTaskStarte
     public Map<String, ServiceInfo[]> listBySubtype(String type, long timeout) {
         Map<String, List<ServiceInfo>> map = new HashMap<>(5);
         for (ServiceInfo info : this.list(type, timeout)) {
-            String subtype = info.getSubtype().toLowerCase();
-            if (!map.containsKey(subtype)) {
-                map.put(subtype, new ArrayList<>(10));
+            final List<String> subtypes = info.getSubtypes();
+            if (subtypes.isEmpty()) {
+                final String empty = "";
+                if (!map.containsKey(empty)) {
+                    map.put(empty, new ArrayList<>(10));
+                }
+                map.get(empty).add(info);
+                continue;
             }
-            map.get(subtype).add(info);
+            for (final String raw : subtypes) {
+                final String subtype = raw.toLowerCase();
+                if (!map.containsKey(subtype)) {
+                    map.put(subtype, new ArrayList<>(10));
+                }
+                map.get(subtype).add(info);
+            }
         }
 
         Map<String, ServiceInfo[]> result = new HashMap<>(map.size());

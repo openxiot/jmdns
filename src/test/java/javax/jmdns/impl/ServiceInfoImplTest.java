@@ -22,6 +22,8 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.net.DatagramPacket;
 
+import javax.jmdns.impl.constants.DNSRecordClass;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -80,5 +82,74 @@ class ServiceInfoImplTest {
         fileInputStream.read(buf);
         fileInputStream.close();
         return buf;
+    }
+
+
+    @Test
+    void testMultiSubtypeCreateAndAnswers() {
+        final java.util.List<String> subtypes = java.util.Arrays.asList("_S3", "L840", "_CM");
+        final ServiceInfoImpl info = new ServiceInfoImpl(
+                "_matterc._udp.local.",
+                "test-device",
+                subtypes,
+                5540,
+                0,
+                0,
+                true,
+                java.util.Collections.singletonMap("D", "1234"));
+
+        assertEquals(3, info.getSubtypes().size());
+        assertEquals(java.util.Arrays.asList("S3", "L840", "CM"), info.getSubtypes());
+        // getSubtype() / getTypeWithSubtype() keep first for back-compat
+        assertEquals("S3", info.getSubtype());
+        assertEquals("_S3._sub._matterc._udp.local.", info.getTypeWithSubtype());
+        assertEquals("test-device._matterc._udp.local.", info.getQualifiedName());
+
+        final HostInfo host = HostInfo.newHostInfo(null, null, "test-host");
+        // Announce (subType == null): one PTR per subtype + base PTR + SRV + TXT
+        final java.util.Collection<DNSRecord> answers = info.answers(
+                DNSRecordClass.CLASS_IN, true, 60, host, null);
+        int subtypePtrs = 0;
+        int basePtrs = 0;
+        int srvs = 0;
+        int txts = 0;
+        for (final DNSRecord r : answers) {
+            if (r instanceof DNSRecord.Pointer) {
+                if (r.getName().contains("._sub.")) {
+                    subtypePtrs++;
+                } else {
+                    basePtrs++;
+                }
+            } else if (r instanceof DNSRecord.Service) {
+                srvs++;
+            } else if (r instanceof DNSRecord.Text) {
+                txts++;
+            }
+        }
+        assertEquals(3, subtypePtrs, "expected one PTR per subtype on announce");
+        assertEquals(1, basePtrs, "expected one base PTR");
+        assertEquals(1, srvs, "expected one SRV");
+        assertEquals(1, txts, "expected one TXT");
+
+        // Question for a specific subtype: only that subtype PTR
+        final java.util.Collection<DNSRecord> s3 = info.answers(
+                DNSRecordClass.CLASS_IN, true, 60, host, "S3");
+        int s3Ptrs = 0;
+        for (final DNSRecord r : s3) {
+            if (r instanceof DNSRecord.Pointer && r.getName().equalsIgnoreCase("_S3._sub._matterc._udp.local.")) {
+                s3Ptrs++;
+            }
+        }
+        assertEquals(1, s3Ptrs);
+
+        // clone preserves full subtype list
+        final ServiceInfoImpl copy = info.clone();
+        assertEquals(info.getSubtypes(), copy.getSubtypes());
+
+        // underscore normalization: leading _ stripped once
+        final ServiceInfoImpl single = new ServiceInfoImpl(
+                "_matterc._udp.local.", "x", "S3", 1, 0, 0, true, (byte[]) null);
+        assertEquals("S3", single.getSubtype());
+        assertEquals(java.util.Collections.singletonList("S3"), single.getSubtypes());
     }
 }

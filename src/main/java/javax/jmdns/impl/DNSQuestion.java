@@ -303,7 +303,19 @@ public class DNSQuestion extends DNSEntry {
 
     protected void addAnswersForServiceInfo(JmDNSImpl jmDNSImpl, Set<DNSRecord> answers, ServiceInfoImpl info) {
         if ((info != null) && info.isAnnounced()) {
-            if (this.getName().equalsIgnoreCase(info.getQualifiedName()) || this.getName().equalsIgnoreCase(info.getType()) || this.getName().equalsIgnoreCase(info.getTypeWithSubtype())) {
+            boolean matches = this.getName().equalsIgnoreCase(info.getQualifiedName())
+                    || this.getName().equalsIgnoreCase(info.getType())
+                    || this.getName().equalsIgnoreCase(info.getTypeWithSubtype());
+            if (!matches) {
+                // Match any multi-subtype qualified form: _<label>._sub.<type>
+                for (final String label : info.getSubtypes()) {
+                    if (this.getName().equalsIgnoreCase('_' + label + "._sub." + info.getType())) {
+                        matches = true;
+                        break;
+                    }
+                }
+            }
+            if (matches) {
                 answers.addAll(jmDNSImpl.getLocalHost().answers(this.getRecordClass(), DNSRecordClass.UNIQUE, DNSConstants.DNS_TTL));
                 answers.addAll(info.answers(this.getRecordClass(), DNSRecordClass.UNIQUE, DNSConstants.DNS_TTL, jmDNSImpl.getLocalHost(), this.getSubtype()));
             }

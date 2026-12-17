@@ -58,7 +58,8 @@ public class ServiceInfoImpl extends ServiceInfo implements DNSListener, DNSStat
     private String                  _protocol;
     private String                  _application;
     private String                  _name;
-    private String                  _subtype;
+    /** DNS-SD subtype labels without leading underscore, in registration order. */
+    private final List<String>      _subtypes = new ArrayList<>();
     private String                  _server;
     private int                     _port;
     private int                     _weight;
@@ -137,15 +138,7 @@ public class ServiceInfoImpl extends ServiceInfo implements DNSListener, DNSStat
      * @see javax.jmdns.ServiceInfo#create(String, String, int, int, int, String)
      */
     public ServiceInfoImpl(String type, String name, String subtype, int port, int weight, int priority, boolean persistent, String text) {
-        this(ServiceTypeDecoder.decodeQualifiedNameMap(type, name, subtype), port, weight, priority, persistent, (byte[]) null);
-
-        try {
-            this._text = ByteWrangler.encodeText(text);
-        } catch (final IOException e) {
-            throw new RuntimeException("Unexpected exception: " + e);
-        }
-
-        _server = text;
+        this(type, name, singletonSubtype(subtype), port, weight, priority, persistent, text);
     }
 
     /**
@@ -160,7 +153,7 @@ public class ServiceInfoImpl extends ServiceInfo implements DNSListener, DNSStat
      * @see javax.jmdns.ServiceInfo#create(String, String, int, int, int, Map)
      */
     public ServiceInfoImpl(String type, String name, String subtype, int port, int weight, int priority, boolean persistent, Map<String, ?> props) {
-        this(ServiceTypeDecoder.decodeQualifiedNameMap(type, name, subtype), port, weight, priority, persistent, ByteWrangler.textFromProperties(props));
+        this(type, name, singletonSubtype(subtype), port, weight, priority, persistent, props);
     }
 
     /**
@@ -175,7 +168,93 @@ public class ServiceInfoImpl extends ServiceInfo implements DNSListener, DNSStat
      * @see javax.jmdns.ServiceInfo#create(String, String, int, int, int, byte[])
      */
     public ServiceInfoImpl(String type, String name, String subtype, int port, int weight, int priority, boolean persistent, byte[] text) {
-        this(ServiceTypeDecoder.decodeQualifiedNameMap(type, name, subtype), port, weight, priority, persistent, text);
+        this(type, name, singletonSubtype(subtype), port, weight, priority, persistent, text);
+    }
+
+    /**
+     * Multi-subtype constructor: one instance, many {@code _<label>._sub.<type>} PTRs.
+     */
+    public ServiceInfoImpl(String type, String name, List<String> subtypes, int port, int weight, int priority, boolean persistent, String text) {
+        this(decodeWithSubtypes(type, name, subtypes), port, weight, priority, persistent, (byte[]) null);
+
+        try {
+            this._text = ByteWrangler.encodeText(text);
+        } catch (final IOException e) {
+            throw new RuntimeException("Unexpected exception: " + e);
+        }
+
+        _server = text;
+        applySubtypes(subtypes);
+    }
+
+    /**
+     * Multi-subtype constructor with property map.
+     */
+    public ServiceInfoImpl(String type, String name, List<String> subtypes, int port, int weight, int priority, boolean persistent, Map<String, ?> props) {
+        this(decodeWithSubtypes(type, name, subtypes), port, weight, priority, persistent, ByteWrangler.textFromProperties(props));
+        applySubtypes(subtypes);
+    }
+
+    /**
+     * Multi-subtype constructor with raw text bytes.
+     */
+    public ServiceInfoImpl(String type, String name, List<String> subtypes, int port, int weight, int priority, boolean persistent, byte[] text) {
+        this(decodeWithSubtypes(type, name, subtypes), port, weight, priority, persistent, text);
+        applySubtypes(subtypes);
+    }
+
+    private static List<String> singletonSubtype(String subtype) {
+        final List<String> list = new ArrayList<>(1);
+        if (subtype != null && !subtype.isEmpty()) {
+            list.add(subtype);
+        }
+        return list;
+    }
+
+    private static Map<Fields, String> decodeWithSubtypes(String type, String name, List<String> subtypes) {
+        final String first = (subtypes == null || subtypes.isEmpty()) ? "" : subtypes.get(0);
+        return ServiceTypeDecoder.decodeQualifiedNameMap(type, name, first);
+    }
+
+    /** Normalize labels (strip leading {@code _}) and install them on this instance. */
+    private void applySubtypes(List<String> subtypes) {
+        this._subtypes.clear();
+        if (subtypes != null) {
+            for (final String raw : subtypes) {
+                final String label = normalizeSubtype(raw);
+                if (!label.isEmpty() && !containsSubtype(label)) {
+                    this._subtypes.add(label);
+                }
+            }
+        }
+        // Keep Fields.Subtype in the qualified-name map consistent with the list.
+        if (!this._subtypes.isEmpty()) {
+            // map is rebuilt lazily via getQualifiedNameMap; _key stays valid (instance type).
+        }
+    }
+
+    /**
+     * Strip a single leading underscore so Matter-style {@code _S3} and DNS-SD
+     * style {@code S3} both store as {@code S3} (getTypeWithSubtype re-adds it).
+     */
+    static String normalizeSubtype(String subtype) {
+        if (subtype == null) {
+            return "";
+        }
+        String label = subtype.trim();
+        if (label.startsWith("_")) {
+            label = label.substring(1);
+        }
+        return label;
+    }
+
+    private boolean containsSubtype(String label) {
+        for (final String existing : this._subtypes) {
+            if (existing.equalsIgnoreCase(label)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public ServiceInfoImpl(Map<Fields, String> qualifiedNameMap, int port, int weight, int priority, boolean persistent, Map<String, ?> props) {
@@ -201,7 +280,13 @@ public class ServiceInfoImpl extends ServiceInfo implements DNSListener, DNSStat
         this._protocol = map.get(Fields.Protocol);
         this._application = map.get(Fields.Application);
         this._name = map.get(Fields.Instance);
-        this._subtype = map.get(Fields.Subtype);
+        final String subtype = map.get(Fields.Subtype);
+        if (subtype != null && !subtype.isEmpty()) {
+            final String label = normalizeSubtype(subtype);
+            if (!label.isEmpty()) {
+                this._subtypes.add(label);
+            }
+        }
 
         this._port = port;
         this._weight = weight;
@@ -227,7 +312,13 @@ public class ServiceInfoImpl extends ServiceInfo implements DNSListener, DNSStat
             this._protocol = info.getProtocol();
             this._application = info.getApplication();
             this._name = info.getName();
-            this._subtype = info.getSubtype();
+            this._subtypes.clear();
+            for (final String raw : info.getSubtypes()) {
+                final String label = normalizeSubtype(raw);
+                if (!label.isEmpty() && !containsSubtype(label)) {
+                    this._subtypes.add(label);
+                }
+            }
             this._port = info.getPort();
             this._weight = info.getWeight();
             this._priority = info.getPriority();
@@ -713,7 +804,15 @@ public class ServiceInfoImpl extends ServiceInfo implements DNSListener, DNSStat
      */
     @Override
     public String getSubtype() {
-        return (_subtype != null ? _subtype : "");
+        return _subtypes.isEmpty() ? "" : _subtypes.get(0);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public List<String> getSubtypes() {
+        return Collections.unmodifiableList(new ArrayList<>(_subtypes));
     }
 
     /**
@@ -927,9 +1026,12 @@ public class ServiceInfoImpl extends ServiceInfo implements DNSListener, DNSStat
                 }
                 break;
             case TYPE_PTR:
-                if ((this.getSubtype().isEmpty()) && (!record.getSubtype().isEmpty())) {
-                    _subtype = record.getSubtype();
-                    serviceUpdated = true;
+                if (!record.getSubtype().isEmpty()) {
+                    final String label = normalizeSubtype(record.getSubtype());
+                    if (!label.isEmpty() && !containsSubtype(label)) {
+                        _subtypes.add(label);
+                        serviceUpdated = true;
+                    }
                 }
                 break;
             default:
@@ -1137,6 +1239,9 @@ public class ServiceInfoImpl extends ServiceInfo implements DNSListener, DNSStat
     @Override
     public ServiceInfoImpl clone() {
         ServiceInfoImpl serviceInfo = new ServiceInfoImpl(this.getQualifiedNameMap(), _port, _weight, _priority, _persistent, _text);
+        // Copy full multi-subtype list (getQualifiedNameMap only carries the first).
+        serviceInfo._subtypes.clear();
+        serviceInfo._subtypes.addAll(this._subtypes);
         serviceInfo.setServer(_server);
         Inet6Address[] ipv6Addresses = this.getInet6Addresses();
         Collections.addAll(serviceInfo._ipv6Addresses, ipv6Addresses);
@@ -1224,9 +1329,20 @@ public class ServiceInfoImpl extends ServiceInfo implements DNSListener, DNSStat
         List<DNSRecord> list = new ArrayList<>();
         // [PJYF Dec 6 2011] This is bad hack as I don't know what the spec should really mean in this case. i.e. what is the class of our registered services.
         if ((recordClass == DNSRecordClass.CLASS_ANY) || (recordClass == DNSRecordClass.CLASS_IN)) {
-            // check if the service subtype equals the subtype in the question
-            if ((subType == null && !this.getSubtype().isEmpty()) || this.getSubtype().equals(subType)) {
-                list.add(new Pointer(this.getTypeWithSubtype(), DNSRecordClass.CLASS_IN, DNSRecordClass.NOT_UNIQUE, ttl, this.getQualifiedName()));
+            // Announce (subType == null): one PTR per subtype. Question: PTR only for the
+            // requested subtype if we have it. Always emit base PTR + SRV + TXT.
+            if (subType == null) {
+                for (final String label : _subtypes) {
+                    list.add(new Pointer('_' + label + "._sub." + this.getType(), DNSRecordClass.CLASS_IN, DNSRecordClass.NOT_UNIQUE, ttl, this.getQualifiedName()));
+                }
+            } else {
+                final String want = normalizeSubtype(subType);
+                for (final String label : _subtypes) {
+                    if (label.equalsIgnoreCase(want)) {
+                        list.add(new Pointer('_' + label + "._sub." + this.getType(), DNSRecordClass.CLASS_IN, DNSRecordClass.NOT_UNIQUE, ttl, this.getQualifiedName()));
+                        break;
+                    }
+                }
             }
             list.add(new Pointer(this.getType(), DNSRecordClass.CLASS_IN, DNSRecordClass.NOT_UNIQUE, ttl, this.getQualifiedName()));
             list.add(new Service(this.getQualifiedName(), DNSRecordClass.CLASS_IN, unique, ttl, _priority, _weight, _port, localHost.getName()));

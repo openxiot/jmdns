@@ -1,0 +1,124 @@
+# Tag-triggered publish (same pattern as xiot-core / bonjour):
+# push tag vX.Y.Z → set pom version from tag → deploy OSSRH → Central Portal upload
+name: Publish to Maven Central
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Publish to Maven Central
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 8
+        uses: actions/setup-java@v4
+        with:
+          java-version: 8
+          distribution: 'temurin'
+          cache: maven
+          server-id: ossrh
+          server-username: OSSRH_USERNAME
+          server-password: OSSRH_PASSWORD
+          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-passphrase: GPG_PASSPHRASE
+
+      - name: Derive version from tag
+        id: ver
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Publishing version: ${VERSION}"
+
+      - name: Set pom version from tag
+        run: |
+          mvn versions:set -DnewVersion=${{ steps.ver.outputs.version }}
+          mvn versions:commit
+
+      - name: Build and deploy (signed)
+        env:
+          OSSRH_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
+          OSSRH_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: mvn -B -DskipTests=true -DperformRelease=true clean deploy
+
+      - name: Trigger Central Publisher Portal upload
+        env:
+          OSSRH_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
+          OSSRH_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
+          CENTRAL_NAMESPACE: ${{ secrets.CENTRAL_NAMESPACE }}
+        run: |
+          CREDENTIALS=$(echo -n "$OSSRH_USERNAME:$OSSRH_PASSWORD" | base64)
+          HTTP_STATUS=$(curl -s -o response.json -w "%{http_code}" \
+            -X POST \
+            -H "Authorization: Basic $CREDENTIALS" \
+            -H "Content-Type: application/json" \
+            "https://ossrh-staging-api.central.sonatype.com/manual/upload/defaultRepository/$CENTRAL_NAMESPACE")
+          echo "HTTP Status: $HTTP_STATUS"
+          cat response.json
+          if [ "$HTTP_STATUS" = "200" ] || [ "$HTTP_STATUS" = "201" ]; then
+            echo "Central Publisher Portal upload triggered"
+          else
+            echo "Failed to trigger Central upload (HTTP $HTTP_STATUS)"
+            exit 1
+          fi
+
+      - name: Create GitHub Release
+        uses: actions/create-release@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ github.ref_name }}
+          release_name: Release ${{ steps.ver.outputs.version }}
+          body: |
+            Release ${{ steps.ver.outputs.version }}
+
+            **Artifacts:**
+            - `cc.openxiot:jmdns:${{ steps.ver.outputs.version }}`
+
+            ```xml
+            <dependency>
+                <groupId>cc.openxiot</groupId>
+                <artifactId>jmdns</artifactId>
+                <version>${{ steps.ver.outputs.version }}</version>
+            </dependency>
+            ```
+          draft: false
+          prerelease: false
+
+  verify-central:
+    name: Verify Maven Central
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait and check Central
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          sleep 300
+          MAX=12
+          N=1
+          while [ "$N" -le "$MAX" ]; do
+            echo "Attempt $N: checking cc/openxiot/jmdns/$VERSION"
+            HTTP=$(curl -s -o /dev/null -w "%{http_code}" \
+              "https://repo1.maven.org/maven2/cc/openxiot/jmdns/$VERSION/jmdns-$VERSION.pom")
+            if [ "$HTTP" = "200" ]; then
+              echo "Artifact available on Maven Central"
+              echo "https://repo1.maven.org/maven2/cc/openxiot/jmdns/$VERSION/"
+              exit 0
+            fi
+            sleep 300
+            N=$((N+1))
+          done
+          echo "Not yet visible after max attempts (may still be syncing)"
+          exit 0

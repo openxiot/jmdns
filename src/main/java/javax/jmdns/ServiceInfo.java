@@ -16,7 +16,9 @@ package javax.jmdns;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.util.Collections;
 import java.util.Enumeration;
+import java.util.List;
 import java.util.Map;
 
 import javax.jmdns.impl.ServiceInfoImpl;
@@ -189,6 +191,53 @@ public abstract class ServiceInfo implements Cloneable {
      */
     public static ServiceInfo create(final String type, final String name, final String subtype, final int port, final int weight, final int priority, final Map<String, ?> props) {
         return new ServiceInfoImpl(type, name, subtype, port, weight, priority, false, props);
+    }
+
+    /**
+     * Construct a service description with multiple DNS-SD subtypes on a single
+     * instance (e.g. Matter {@code _matterc._udp} with {@code _S}, {@code _L},
+     * {@code _V}, {@code _T}, {@code _CM}).
+     *
+     * @param type
+     *            fully qualified service type name, such as <code>_matterc._udp.local.</code>.
+     * @param name
+     *            unqualified service instance name
+     * @param subtypes
+     *            subtype labels with or without a leading underscore; each is
+     *            normalized to the DNS-SD form {@code _<label>._sub.<type>}
+     * @param port
+     *            the local port on which the service runs
+     * @param weight
+     *            weight of the service
+     * @param priority
+     *            priority of the service
+     * @param props
+     *            properties describing the service
+     * @return new service info
+     */
+    public static ServiceInfo create(final String type, final String name, final List<String> subtypes, final int port, final int weight, final int priority, final Map<String, ?> props) {
+        return new ServiceInfoImpl(type, name, subtypes, port, weight, priority, false, props);
+    }
+
+    /**
+     * @see #create(String, String, List, int, int, int, Map)
+     */
+    public static ServiceInfo create(final String type, final String name, final List<String> subtypes, final int port, final int weight, final int priority, final boolean persistent, final Map<String, ?> props) {
+        return new ServiceInfoImpl(type, name, subtypes, port, weight, priority, persistent, props);
+    }
+
+    /**
+     * @see #create(String, String, List, int, int, int, Map)
+     */
+    public static ServiceInfo create(final String type, final String name, final List<String> subtypes, final int port, final int weight, final int priority, final String text) {
+        return new ServiceInfoImpl(type, name, subtypes, port, weight, priority, false, text);
+    }
+
+    /**
+     * @see #create(String, String, List, int, int, int, Map)
+     */
+    public static ServiceInfo create(final String type, final String name, final List<String> subtypes, final int port, final int weight, final int priority, final byte[] text) {
+        return new ServiceInfoImpl(type, name, subtypes, port, weight, priority, false, text);
     }
 
     /**
@@ -709,11 +758,23 @@ public abstract class ServiceInfo implements Cloneable {
     public abstract String getApplication();
 
     /**
-     * Returns the subtype of the service info suitable for printing.
-     * 
-     * @return service subtype
+     * Returns the first subtype of the service info suitable for printing.
+     * For multi-subtype services this is the first entry of {@link #getSubtypes()}.
+     *
+     * @return service subtype, or empty string if none
      */
     public abstract String getSubtype();
+
+    /**
+     * Returns all DNS-SD subtypes registered on this instance (labels without a
+     * leading underscore, e.g. {@code S3}, {@code L840}, {@code CM}).
+     *
+     * @return unmodifiable list of subtypes; never null
+     */
+    public List<String> getSubtypes() {
+        final String subtype = this.getSubtype();
+        return subtype.isEmpty() ? Collections.<String>emptyList() : Collections.singletonList(subtype);
+    }
 
     /**
      * Returns a dictionary of the fully qualified name component of this service.

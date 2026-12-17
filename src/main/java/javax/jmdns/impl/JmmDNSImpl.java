@@ -575,11 +575,22 @@ public class JmmDNSImpl implements JmmDNS, NetworkTopologyListener, ServiceInfoI
     public Map<String, ServiceInfo[]> listBySubtype(final String type, final long timeout) {
         Map<String, List<ServiceInfo>> map = new HashMap<>(5);
         for (ServiceInfo info : this.list(type, timeout)) {
-            String subtype = info.getSubtype();
-            if (!map.containsKey(subtype)) {
-                map.put(subtype, new ArrayList<>(10));
+            final List<String> subtypes = info.getSubtypes();
+            if (subtypes.isEmpty()) {
+                final String empty = "";
+                if (!map.containsKey(empty)) {
+                    map.put(empty, new ArrayList<>(10));
+                }
+                map.get(empty).add(info);
+                continue;
             }
-            map.get(subtype).add(info);
+            for (final String raw : subtypes) {
+                final String subtype = raw;
+                if (!map.containsKey(subtype)) {
+                    map.put(subtype, new ArrayList<>(10));
+                }
+                map.get(subtype).add(info);
+            }
         }
 
         Map<String, ServiceInfo[]> result = new HashMap<>(map.size());
